@@ -23,9 +23,18 @@ export class CatalogPage extends BasePage {
     await this.advertisementCards.filter({ hasText: title }).click();
   }
 
+  getCardByTitle(title) {
+    return this.advertisementCards.filter({ hasText: title }).first();
+  }
+
   async likeCard(title) {
-    const card = this.advertisementCards.filter({ hasText: title }).first();
-    const likeButton = card.locator('[data-marker="favorite-button"]');
-    await likeButton.click();
+    const card = this.getCardByTitle(title);
+    await card.locator('[data-marker="favorite-button"]').click();
+  }
+
+  getFavoriteButton(title) {
+    return this.getCardByTitle(title).locator(
+      '[data-marker="favorite-button"]',
+    );
   }
 }

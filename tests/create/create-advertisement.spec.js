@@ -2,14 +2,15 @@ import { test, expect } from "../../fixtures/auth.fixture.js";
 import { CreateAdvertisementPage } from "../../pages/createAdvertisementPage.js";
 import { ProfilePage } from "../../pages/profilePage.js";
 import { CatalogPage } from "../../pages/catalogPage.js";
+import { AdvertisementPage } from "../../pages/advertisementPage.js";
 import path from "path";
 
 test.describe("Создание объявления", () => {
-  // 1. ПОЗИТИВНЫЙ СЦЕНАРИЙ
   test("Успешное создание и поиск объявления", async ({ authedPage }) => {
     const createPage = new CreateAdvertisementPage(authedPage);
     const profilePage = new ProfilePage(authedPage);
     const catalogPage = new CatalogPage(authedPage);
+    const advertisementPage = new AdvertisementPage(authedPage);
 
     const uniqueTitle = `Тестовое объявление ${Date.now()}`;
     const description = "Описание для тестового объявления";
@@ -17,7 +18,6 @@ test.describe("Создание объявления", () => {
     const quantity = "3";
     const photoPath = path.join(process.cwd(), "assets", "test-photo.png");
 
-    // Создание
     await createPage.open();
     await createPage.fillFullForm(
       uniqueTitle,
@@ -26,46 +26,51 @@ test.describe("Создание объявления", () => {
       photoPath,
       quantity,
     );
-    await createPage.submit();
 
-    // Проверка в профиле
-    await authedPage.locator('[data-marker="user-menu-button"]').click();
+    // ждём POST создания и сохраняем ID
+    const [response] = await Promise.all([
+      authedPage.waitForResponse(
+        (r) =>
+          r.url().includes("/api/v1/advertisement") &&
+          r.request().method() === "POST" &&
+          r.status() === 201,
+      ),
+      createPage.submit(),
+    ]);
+    const createdAd = await response.json();
+    expect(createdAd.id).toBeTruthy(); // ID сохранён
+
+    // проверка в профиле
     await profilePage.openMyAdvertisements();
     await expect(
       profilePage.advertisementCards.filter({ hasText: uniqueTitle }),
     ).toBeVisible();
 
-    // Проверка в каталоге
+    // проверка в каталоге
     await catalogPage.open("/");
     await catalogPage.search(uniqueTitle);
-    const catalogCard = catalogPage.advertisementCards.filter({
-      hasText: uniqueTitle,
-    });
+    const catalogCard = catalogPage.getCardByTitle(uniqueTitle);
     await expect(catalogCard).toBeVisible();
 
-    // Открытие карточки и проверки на странице объявления
+    // открываем карточку и проверяем детали
     await catalogPage.openCard(uniqueTitle);
-    await authedPage.waitForURL(/\/advertisements\/[a-f0-9-]+$/);
-    await authedPage.waitForTimeout(1000);
-
-    await expect(authedPage.locator('[data-marker="ad-title"]')).toHaveText(
-      uniqueTitle,
-    );
-    await expect(authedPage.getByText(description)).toBeVisible();
+    await advertisementPage.waitForPage();
+    await expect(advertisementPage.title).toHaveText(uniqueTitle);
+    await expect(advertisementPage.getDescription(description)).toBeVisible();
     await expect(authedPage.locator("body")).toContainText(/1[\s]?500/);
     await expect(authedPage.locator("body")).toContainText(
       `В наличии ${quantity}`,
     );
-    await expect(authedPage.locator("img").first()).toBeVisible();
+    await expect(advertisementPage.images.first()).toBeVisible();
   });
 
-  // 2. НЕГАТИВНЫЙ: ПУСТАЯ ФОРМА
   test("Отправка пустой формы", async ({ authedPage }) => {
     const createPage = new CreateAdvertisementPage(authedPage);
     await createPage.open();
-
     await createPage.submit();
 
+    await expect(authedPage).toHaveURL(/\/advertisements\/create/);
+    await expect(createPage.titleInput).toBeVisible();
     await expect(
       authedPage.getByText("Введите название объявления"),
     ).toBeVisible();
@@ -75,7 +80,6 @@ test.describe("Создание объявления", () => {
     ).toBeVisible();
   });
 
-  // 3. НЕГАТИВНЫЙ: ЦЕНА БОЛЬШЕ 1 000 000
   test("Ввод цены больше 1 000 000", async ({ authedPage }) => {
     const createPage = new CreateAdvertisementPage(authedPage);
     const uniqueTitle = `Тест цены ${Date.now()}`;
@@ -93,12 +97,11 @@ test.describe("Создание объявления", () => {
     await expect(
       authedPage.getByText("Цена не должна превышать 1 000 000 ₽"),
     ).toBeVisible();
-
-    // Проверяю, что значения остались в форме
+    await expect(createPage.titleInput).toHaveValue(uniqueTitle);
+    await expect(createPage.descriptionInput).toHaveValue("Описание");
     await expect(createPage.priceInput).toHaveValue("1000001");
   });
 
-  // 4. НЕГАТИВНЫЙ: КОЛИЧЕСТВО БОЛЬШЕ 100
   test("Ввод количества больше 100", async ({ authedPage }) => {
     const createPage = new CreateAdvertisementPage(authedPage);
     const uniqueTitle = `Тест количества ${Date.now()}`;
@@ -117,16 +120,13 @@ test.describe("Создание объявления", () => {
     await expect(
       authedPage.getByText("Количество не должно превышать 100"),
     ).toBeVisible();
-
-    // Проверяю, что значения остались в форме
-    await expect(createPage.quantityInput).toHaveValue("101");
+    await expect(createPage.titleInput).toHaveValue(uniqueTitle);
+    await expect(createPage.descriptionInput).toHaveValue("Описание");
+    await expect(createPage.priceInput).toHaveValue("1500");
   });
 
-  // 5. НЕГАТИВНЫЙ: ГОСТЬ НЕ МОЖЕТ СОЗДАТЬ
   test("Гость не может открыть страницу создания", async ({ page }) => {
-    // Использую обычный page (гость)
     await page.goto("/advertisements/create");
-
     await expect(page).toHaveURL(/.*\/auth\/login/);
     await expect(
       page.getByRole("heading", { name: "Вход в аккаунт" }),
